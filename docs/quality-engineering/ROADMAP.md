@@ -44,3 +44,13 @@ Build one coordinated quality programme around the existing Meika backend and se
 - Pin third-party actions and tool versions; least-privilege workflow permissions.
 - Merge only after exact-head CI passes and the resulting diff is reviewed.
 - Do not claim a framework is implemented until its tests run successfully in CI.
+
+
+## Implementation update
+
+- Added a focused API regression workflow using existing pytest auth tests and ephemeral PostgreSQL/Redis services.
+- Added a bounded JMeter smoke plan and manual workflow. Execution requires the repository variable `MEIKA_PERF_ALLOWED_HOST` and explicit authorization for a non-production HTTPS target.
+- Added a non-root Python 3.11 FastAPI Docker image, build/Trivy/SBOM workflow, and secret-aware `.dockerignore`.
+- Added Playwright API smoke checks for `/health`, `/`, and `/openapi.json`, with JUnit/HTML artifacts and a GitHub Actions run summary. Execution is manual and uses the same non-production host allowlist.
+- No frontend source or frontend package was found during repository inspection. Browser UI automation (Selenium/Playwright browser flows) is therefore deferred until a frontend is present; Playwright is currently used only as an API client.
+- None of these workflows has been run in GitHub Actions yet. File commits and read-back are not test execution evidence.
