@@ -1,19 +1,53 @@
+# Git and CI metadata
 .git
 .github
-.venv
-venv
-__pycache__
-*.py[cod]
-.pytest_cache
-.coverage
-coverage.xml
-htmlcov
-*.log
+
+# Local environments and credentials
 .env
 .env.*
-!.env.example
+.aws/
+.oci-backup-venv/
+.venv/
+venv/
+
+# Python artifacts
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.hypothesis/
+.ruff_cache/
+.mypy_cache/
+
+# Test code and fixtures
+tests/
+**/test_*.py
+**/*_test.py
+**/conftest.py
+
+# Coverage and logs
+.coverage
+.coverage.*
+coverage*
+htmlcov/
+*.log
+
+# Database files and backups
+*.sql
+*.db
+*.sqlite
+*.sqlite3
+
+# Private keys and certificates
 *.pem
 *.key
 *.p12
 *.pfx
-tests/
+
+# Node and build artifacts
+node_modules/
+dist/
+build/
+
+# Documentation and local analysis artifacts
+docs/
+artifacts/
