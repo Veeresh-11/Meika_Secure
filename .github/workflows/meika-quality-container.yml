@@ -9,6 +9,7 @@ on:
       - ".dockerignore"
       - "requirements*.txt"
       - "app/**"
+      - "policies/**"
       - ".github/workflows/meika-quality-container.yml"
   workflow_dispatch:
 
@@ -32,6 +33,26 @@ jobs:
           user="$(docker image inspect meika-secure-id:ci --format '{{.Config.User}}')"
           test "$user" = "10001:10001"
           echo "Verified container user: $user"
+
+      - name: Container startup and health smoke test
+        run: |
+          set -euo pipefail
+          export DB_HOST=127.0.0.1 DB_PORT=5432 DB_NAME=meika_qe_smoke
+          export DB_USER=meika_qe_smoke DB_PASSWORD=disposable-not-a-real-password
+          export SIGNING_PRIVATE_KEY="$(python -c 'import secrets; print(secrets.token_hex(32))')"
+          export JWT_SECRET_KEY="$(python -c 'import secrets; print(secrets.token_urlsafe(48))')"
+          docker run -d --name meika-qe-smoke -p 127.0.0.1:18000:8000 \
+            -e DB_HOST -e DB_PORT -e DB_NAME -e DB_USER -e DB_PASSWORD \
+            -e SIGNING_PRIVATE_KEY -e JWT_SECRET_KEY meika-secure-id:ci
+          cleanup() { docker logs meika-qe-smoke || true; docker rm -f meika-qe-smoke >/dev/null 2>&1 || true; }
+          trap cleanup EXIT
+          ready=0
+          for attempt in $(seq 1 30); do
+            if curl --fail --silent http://127.0.0.1:18000/health >/dev/null; then ready=1; break; fi
+            sleep 2
+          done
+          test "$ready" -eq 1 || { echo "::error::Container did not become healthy"; exit 1; }
+          echo "Container startup and /health smoke test passed."
 
       - name: Generate image SBOM
         uses: aquasecurity/trivy-action@57a97c7e7821a5776cebc9bb87c984fa69cba8f1 # 0.35.0
