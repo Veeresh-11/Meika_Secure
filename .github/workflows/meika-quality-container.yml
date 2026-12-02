@@ -1,0 +1,64 @@
+name: Meika Container Quality
+
+permissions: {}
+
+on:
+  pull_request:
+    paths:
+      - "Dockerfile"
+      - ".dockerignore"
+      - "requirements*.txt"
+      - "app/**"
+      - ".github/workflows/meika-quality-container.yml"
+  workflow_dispatch:
+
+jobs:
+  build-and-scan:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+
+      - name: Build application image
+        run: docker build --pull --tag meika-secure-id:ci .
+
+      - name: Verify image runs as non-root
+        run: |
+          user="$(docker image inspect meika-secure-id:ci --format '{{.Config.User}}')"
+          test "$user" = "10001:10001"
+          echo "Verified container user: $user"
+
+      - name: Generate image SBOM
+        uses: aquasecurity/trivy-action@57a97c7e7821a5776cebc9bb87c984fa69cba8f1 # 0.35.0
+        with:
+          version: "v0.72.0"
+          scan-type: image
+          image-ref: meika-secure-id:ci
+          format: cyclonedx
+          output: meika-image-sbom.cdx.json
+          exit-code: "0"
+
+      - name: Scan image for high and critical vulnerabilities
+        uses: aquasecurity/trivy-action@57a97c7e7821a5776cebc9bb87c984fa69cba8f1 # 0.35.0
+        with:
+          version: "v0.72.0"
+          scan-type: image
+          image-ref: meika-secure-id:ci
+          severity: HIGH,CRITICAL
+          ignore-unfixed: true
+          format: table
+          exit-code: "1"
+
+      - name: Upload image SBOM
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: meika-container-sbom-${{ github.run_id }}
+          path: meika-image-sbom.cdx.json
+          if-no-files-found: warn
+          retention-days: 14
