@@ -6,15 +6,19 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
 
 WORKDIR /app
 
-RUN groupadd --system --gid 10001 meika \
+RUN apt-get update \
+    && apt-get upgrade -y --no-install-recommends \
+    && rm -rf /var/lib/apt/lists/* \
+    && groupadd --system --gid 10001 meika \
     && useradd --system --uid 10001 --gid meika --home-dir /app meika
 
 COPY requirements.txt ./requirements.txt
-RUN python -m pip install --no-cache-dir --upgrade pip \
+RUN python -m pip install --no-cache-dir --upgrade pip setuptools wheel \
     && python -m pip install --no-cache-dir -r requirements.txt
 
 COPY --chown=meika:meika app ./app
 COPY --chown=meika:meika scripts ./scripts
+COPY --chown=meika:meika policies ./policies
 
 USER 10001:10001
 
