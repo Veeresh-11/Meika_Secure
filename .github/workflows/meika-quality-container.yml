@@ -39,15 +39,16 @@ jobs:
           set -euo pipefail
           export DB_HOST=127.0.0.1 DB_PORT=5432 DB_NAME=meika_qe_smoke
           export DB_USER=meika_qe_smoke DB_PASSWORD=disposable-not-a-real-password
-          export SIGNING_PRIVATE_KEY="$(python -c 'import secrets; print(secrets.token_hex(32))')"
-          export JWT_SECRET_KEY="$(python -c 'import secrets; print(secrets.token_urlsafe(48))')"
+          SIGNING_PRIVATE_KEY="$(python -c 'import secrets; print(secrets.token_hex(32))')"
+          JWT_SECRET_KEY="$(python -c 'import secrets; print(secrets.token_urlsafe(48))')"
+          export SIGNING_PRIVATE_KEY JWT_SECRET_KEY
           docker run -d --name meika-qe-smoke -p 127.0.0.1:18000:8000 \
             -e DB_HOST -e DB_PORT -e DB_NAME -e DB_USER -e DB_PASSWORD \
             -e SIGNING_PRIVATE_KEY -e JWT_SECRET_KEY meika-secure-id:ci
           cleanup() { docker logs meika-qe-smoke || true; docker rm -f meika-qe-smoke >/dev/null 2>&1 || true; }
           trap cleanup EXIT
           ready=0
-          for attempt in $(seq 1 30); do
+          for _ in $(seq 1 30); do
             if curl --fail --silent http://127.0.0.1:18000/health >/dev/null; then ready=1; break; fi
             sleep 2
           done
