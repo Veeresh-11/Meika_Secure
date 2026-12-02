@@ -1,0 +1,84 @@
+name: Meika Burp Suite DAST
+
+on:
+  workflow_dispatch:
+    inputs:
+      target_url:
+        description: "HTTPS URL of the authorized Meika staging/test deployment"
+        required: true
+        type: string
+      confirm_authorization:
+        description: "Confirm that you own the target or have written permission to scan it"
+        required: true
+        type: boolean
+
+permissions: {}
+
+concurrency:
+  group: burp-dast-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  burp-dast:
+    name: Burp Suite DAST scan
+    if: ${{ inputs.confirm_authorization == true }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+
+      - name: Validate target and required configuration
+        id: validate
+        env:
+          TARGET_URL: ${{ inputs.target_url }}
+          ALLOWED_HOST: ${{ vars.BURP_ALLOWED_TARGET_HOST }}
+          BURP_SERVER_URL: ${{ secrets.BURP_ENTERPRISE_SERVER_URL }}
+          BURP_API_KEY: ${{ secrets.BURP_ENTERPRISE_API_KEY }}
+        run: |
+          set -euo pipefail
+          python - <<'PY'
+          import os
+          from urllib.parse import urlsplit
+
+          raw = os.environ["TARGET_URL"].strip()
+          parsed = urlsplit(raw)
+          if parsed.scheme != "https" or not parsed.hostname:
+              raise SystemExit("Target must be an absolute HTTPS URL.")
+          if parsed.username or parsed.password:
+              raise SystemExit("Credentials must not be embedded in the target URL.")
+          if parsed.query or parsed.fragment:
+              raise SystemExit("Target URL must not include a query string or fragment.")
+          allowed = os.environ.get("ALLOWED_HOST", "").strip().lower()
+          host = parsed.hostname.rstrip(".").lower()
+          if not allowed:
+              raise SystemExit("Repository variable BURP_ALLOWED_TARGET_HOST is not configured.")
+          if host != allowed:
+              raise SystemExit(f"Target host {host!r} does not exactly match the approved host.")
+          if not os.environ.get("BURP_SERVER_URL", "").strip():
+              raise SystemExit("Secret BURP_ENTERPRISE_SERVER_URL is not configured.")
+          if not os.environ.get("BURP_API_KEY", "").strip():
+              raise SystemExit("Secret BURP_ENTERPRISE_API_KEY is not configured.")
+          print(f"Approved Burp scan target: https://{host}")
+          PY
+
+      - name: Run PortSwigger Burp Suite DAST
+        uses: PortSwigger/ci-driven-scan-github-action@c55ed4cebe7a5af53bf897193c6877ee43049228 # pinned PortSwigger action
+        with:
+          enterprise-server-url: ${{ secrets.BURP_ENTERPRISE_SERVER_URL }}
+          enterprise-api-key: ${{ secrets.BURP_ENTERPRISE_API_KEY }}
+          start-url: ${{ inputs.target_url }}
+          report-file-path: ./burp_junit_report.xml
+
+      - name: Upload Burp JUnit report
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: burp-dast-junit-report
+          path: burp_junit_report.xml
+          if-no-files-found: warn
+          retention-days: 14
