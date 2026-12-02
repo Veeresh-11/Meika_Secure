@@ -121,7 +121,7 @@ jobs:
           python - <<'PY'
           import socket
           with socket.create_connection(("127.0.0.1", 6379), timeout=5) as connection:
-              connection.sendall(b"PING\\r\\n")
+              connection.sendall(b"PING\r\n")
               response = connection.recv(64)
           if response.strip() != b"+PONG":
               raise SystemExit(f"Redis readiness check failed: {response!r}")
