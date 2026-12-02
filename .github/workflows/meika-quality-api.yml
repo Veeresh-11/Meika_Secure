@@ -109,10 +109,15 @@ jobs:
       - name: Wait for PostgreSQL and Redis
         run: |
           set -euo pipefail
-          for _ in $(seq 1 30); do
-            pg_isready -h localhost -p 5432 -U test_user -d test_db && break
+          postgres_ready=0
+          for attempt in $(seq 1 30); do
+            if pg_isready -h localhost -p 5432 -U test_user -d test_db; then
+              postgres_ready=1
+              break
+            fi
             sleep 2
           done
+          test "$postgres_ready" -eq 1 || { echo "::error::PostgreSQL did not become ready"; exit 1; }
           python - <<'PY'
           import socket
           with socket.create_connection(("127.0.0.1", 6379), timeout=5) as connection:
