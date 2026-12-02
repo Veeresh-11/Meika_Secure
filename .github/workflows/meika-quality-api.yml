@@ -113,7 +113,15 @@ jobs:
             pg_isready -h localhost -p 5432 -U test_user -d test_db && break
             sleep 2
           done
-          redis-cli -h localhost -p 6379 ping | grep -q PONG
+          python - <<'PY'
+          import socket
+          with socket.create_connection(("127.0.0.1", 6379), timeout=5) as connection:
+              connection.sendall(b"PING\\r\\n")
+              response = connection.recv(64)
+          if response.strip() != b"+PONG":
+              raise SystemExit(f"Redis readiness check failed: {response!r}")
+          print("Redis is ready")
+          PY
 
       - name: Bootstrap application database
         run: python scripts/bootstrap_db.py
