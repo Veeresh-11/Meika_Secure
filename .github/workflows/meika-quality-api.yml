@@ -110,7 +110,7 @@ jobs:
         run: |
           set -euo pipefail
           postgres_ready=0
-          for attempt in $(seq 1 30); do
+          for _ in $(seq 1 30); do
             if pg_isready -h localhost -p 5432 -U test_user -d test_db; then
               postgres_ready=1
               break
