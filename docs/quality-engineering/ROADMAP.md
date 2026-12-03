@@ -51,6 +51,30 @@ Build one coordinated quality programme around the existing Meika backend and se
 - Added a focused API regression workflow using existing pytest auth tests and ephemeral PostgreSQL/Redis services.
 - Added a bounded JMeter smoke plan and manual workflow. Execution requires the repository variable `MEIKA_PERF_ALLOWED_HOST` and explicit authorization for a non-production HTTPS target.
 - Added a non-root Python 3.11 FastAPI Docker image, build/Trivy/SBOM workflow, and secret-aware `.dockerignore`.
-- Added Playwright API smoke checks for `/health`, `/`, and `/openapi.json`, with JUnit/HTML artifacts and a GitHub Actions run summary. Execution is manual and uses the same non-production host allowlist.
-- No frontend source or frontend package was found during repository inspection. Browser UI automation (Selenium/Playwright browser flows) is therefore deferred until a frontend is present; Playwright is currently used only as an API client.
-- None of these workflows has been run in GitHub Actions yet. File commits and read-back are not test execution evidence.
+- Added Playwright API smoke checks for `/health`, `/`, and `/openapi.json`, with test artifacts and a GitHub Actions run summary. Execution is manual and uses the same non-production host allowlist.
+- No frontend source or frontend package was found during repository inspection. Browser UI automation (Selenium/Playwright browser flows) is deferred until a frontend is present; Playwright is currently used only as an API client.
+
+## CI validation record — 2026-12-03
+
+The following evidence is from GitHub Actions on the QE branch. Results are tied to the listed commit and must not be assumed to apply to later commits without rerunning the workflows.
+
+| Check | Commit | Result | Evidence |
+|---|---|---|---|
+| API regression | `0271c688` | PASS | 28 tests passed; 90.13% total coverage; PostgreSQL and Redis readiness, DB bootstrap and isolated test DB bootstrap all passed |
+| PR security gate | `0271c688` | PASS | Workflow security audit, dependency review, Gitleaks, Python quality checks and PR gate passed |
+| Container build/runtime | `0d6dc08c` | PARTIAL | Image build, non-root identity, container startup, `/health` and SBOM generation passed |
+| Container vulnerability scan | `0d6dc08c` | FAIL | Trivy still reported HIGH `setuptools` CVE-2025-47273 (detected version 70.3.0) despite the pip environment reporting 84.2.1 |
+| Deep security gate | `0271c688` | FAIL | ZAP high/medium 0, Nuclei high/critical 0, pip-audit 0, OSV 0, Bandit medium/high 0, Schemathesis failures 0; Trivy image SARIF count was 232 |
+
+### Follow-up changes after those results
+
+- Corrected Redis readiness protocol framing; the API workflow subsequently passed.
+- Aligned the deep Trivy image scan with the container workflow's `ignore-unfixed: true` policy so both gates use the same definition of blocking image CVEs.
+- Added a conditional purge of the Debian `python3-setuptools` package because Trivy detected a separate 70.3.0 package despite pip reporting 84.2.1. The latest exact-head scan is pending; this change is not yet verified.
+- The PR security gate's workflow audit, dependency review, secret scan and Python quality checks also passed again on commit `0d6dc08c`; the full PR gate was still running at the time of this record.
+
+### Remaining execution requirements
+
+- Performance/JMeter and Playwright workflows are manual and require `MEIKA_PERF_ALLOWED_HOST` plus an explicitly authorized non-production HTTPS target. They have not been dispatched without that target.
+- No production endpoint, production database or existing local Docker resource has been used for these checks.
+- Keep PR #15 as a draft until the latest exact-head container scan, deep security gate and PR gate all complete successfully and the final diff is reviewed.
