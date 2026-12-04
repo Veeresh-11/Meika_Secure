@@ -78,3 +78,35 @@ The following evidence is from GitHub Actions on the QE branch. Results are tied
 - Performance/JMeter and Playwright workflows are manual and require `MEIKA_PERF_ALLOWED_HOST` plus an explicitly authorized non-production HTTPS target. They have not been dispatched without that target.
 - No production endpoint, production database or existing local Docker resource has been used for these checks.
 - Keep PR #15 as a draft until the latest exact-head container scan, deep security gate and PR gate all complete successfully and the final diff is reviewed.
+
+
+## CI validation record — 2026-12-04
+
+Latest completed pull-request run set before the runtime-image remediation, on commit `81b9474c13c360da32083a83fc7a93089f871adf`:
+
+| Check | Run | Result | Evidence |
+|---|---:|---|---|
+| API regression | 47329813505 | PASS | PostgreSQL/Redis-backed API regression job completed successfully |
+| PR security gate | 47329813532 | PASS | Quality score job passed; secret scan, dependency review, workflow security audit and critical Python lint passed |
+| Container quality | 47329813434 | FAIL | Build, non-root check, startup/health smoke and SBOM passed; Trivy blocked on HIGH CVE-2025-47273 attributed to setuptools 70.3.0 |
+| Deep security scan | 47329813436 | FAIL | Security gate failed. ZAP did not produce the expected JSON report and Nuclei output was rejected by the warning check; pip-audit and OSV reported zero vulnerabilities, and the deep Trivy image scan completed successfully |
+
+### Container finding root-cause investigation
+
+The container diagnostics confirmed that the image's installed setuptools distribution was 84.2.1, while pip's own bundled `vendor.txt` and `bom.cdx.json` listed a vendored setuptools 70.3.0. Trivy was inventorying that bundled component and reporting CVE-2025-47273. This explains the mismatch; it does not justify suppressing the vulnerability gate.
+
+A follow-up remediation was committed on the QE branch:
+- Remove pip, setuptools and wheel after installing application requirements, because package-management/build tooling is not needed by the application runtime.
+- Remove the ensurepip bootstrap directory.
+- Assert that pip and setuptools are absent from the final runtime image.
+- Update container diagnostics to verify the runtime package-management tools are absent.
+
+Remediation commit: `73e1a73b2c0d3b895b9c89ca01712dac3966087c`.
+
+**Validation status:** the remediation has not yet been validated by a new GitHub Actions run. Do not mark the container vulnerability gate as passed until the exact remediation commit completes build, startup/health smoke, SBOM and Trivy checks successfully.
+
+### Deep-scan and PR-gate follow-up
+
+- The earlier PR gate run `47329301532` was superseded while its tests were running; the completed exact-head run `47329813532` passed.
+- The deep scan still needs report-generation diagnosis for ZAP and Nuclei. Keep both checks blocking until their report and scanner-output handling is corrected and a full scan passes.
+- Performance and Playwright workflows remain undispatched pending an explicitly authorized non-production HTTPS target and the `MEIKA_PERF_ALLOWED_HOST` repository variable.
