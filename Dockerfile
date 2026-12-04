@@ -25,14 +25,13 @@ RUN apt-get update \
 COPY requirements.txt ./requirements.txt
 RUN python -m pip install --no-cache-dir --upgrade pip setuptools wheel \
     && python -m pip install --no-cache-dir -r requirements.txt \
-    && for directory in /usr/local/lib/python3.11 /usr/lib/python3.11 /usr/lib/python3/dist-packages; do \
-        if [ -d "$directory" ]; then \
-            find "$directory" -type d \( -name 'setuptools-*.dist-info' ! -name 'setuptools-84.2.1.dist-info' \
-                -o -name 'setuptools-*.egg-info' ! -name 'setuptools-84.2.1.egg-info' \) \
-                -prune -exec rm -rf {} +; \
-        fi; \
-    done \
-    && python -c "import importlib.metadata as m; v=[d.version for d in m.distributions(name='setuptools')]; print('setuptools distributions:', v); assert v == ['84.2.1']"
+    # pip is a build/install tool, not an application runtime dependency. Its \
+    # bundled vendor BOM advertises setuptools 70.3.0 and causes Trivy to \
+    # inventory that vendored package as an installed vulnerable distribution. \
+    # Remove package-management tooling from the runtime image after installation. \
+    && python -m pip uninstall -y pip setuptools wheel \
+    && rm -rf /usr/local/lib/python3.11/ensurepip \
+    && python -c "import importlib.util as u; assert u.find_spec('pip') is None; assert u.find_spec('setuptools') is None; print('Runtime package-management tooling absent.')"
 
 COPY --chown=meika:meika app ./app
 COPY --chown=meika:meika scripts ./scripts
