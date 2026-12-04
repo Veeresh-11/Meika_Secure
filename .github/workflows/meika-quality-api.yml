@@ -1,0 +1,161 @@
+name: Meika API Quality
+
+permissions: {}
+
+on:
+  pull_request:
+    paths:
+      - "app/api/**"
+      - "app/security/**"
+      - "app/services/**"
+      - "app/db/**"
+      - "app/config/**"
+      - "scripts/bootstrap_db.py"
+      - "requirements*.txt"
+      - ".github/workflows/meika-quality-api.yml"
+  workflow_dispatch:
+
+concurrency:
+  group: meika-api-quality-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  api-regression:
+    name: API regression tests (PostgreSQL + Redis)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_DB: test_db
+          POSTGRES_USER: test_user
+          POSTGRES_PASSWORD: test_pass
+          POSTGRES_INITDB_ARGS: "--auth-local=scram-sha-256 --auth-host=scram-sha-256"
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U test_user -d test_db"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+      redis:
+        image: redis:7-alpine
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+    env:
+      PYTHONPATH: .
+      ENVIRONMENT: test
+      DB_HOST: localhost
+      DB_PORT: "5432"
+      DB_NAME: test_db
+      DB_USER: test_user
+      DB_PASSWORD: test_pass
+      DATABASE_URL: postgresql://test_user:test_pass@localhost:5432/test_db
+      POSTGRES_TEST_DSN: postgresql+psycopg://test_user:test_pass@localhost:5432/test_db
+      WEBAUTHN_TEST_DSN: postgresql+psycopg://test_user:test_pass@localhost:5432/meika_secure_id_test
+      EVIDENCE_DSN: postgresql+psycopg://test_user:test_pass@localhost:5432/meika_evidence_test
+      REDIS_URL: redis://localhost:6379/0
+      SECRET_KEY: ci-test-secret-key-not-for-production
+      JWT_SECRET_KEY: ci-only-jwt-secret-key-at-least-32-chars
+      JWT_ISSUER: https://meika.test
+      ALGORITHM: EdDSA
+      PYTHONDONTWRITEBYTECODE: "1"
+      PYTHONUNBUFFERED: "1"
+    steps:
+      - name: Checkout
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+
+      - name: Set up Python
+        uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+        with:
+          python-version: "3.11"
+          cache: pip
+
+      - name: Install project and test dependencies
+        run: |
+          python -m pip install --upgrade pip wheel
+          python -m pip install -r requirements.txt -r requirements-dev.txt
+          python -m pip install pytest-asyncio==1.3.0 redis==5.2.1
+          python -m pip check
+          python -m compileall -q app scripts
+
+      - name: Generate ephemeral CI signing key
+        run: |
+          python - <<'PY'
+          import os
+          from cryptography.hazmat.primitives import serialization
+          from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+
+          key = Ed25519PrivateKey.generate()
+          raw = key.private_bytes(
+              serialization.Encoding.Raw,
+              serialization.PrivateFormat.Raw,
+              serialization.NoEncryption(),
+          )
+          with open(os.environ["GITHUB_ENV"], "a", encoding="utf-8") as env_file:
+              env_file.write(f"SIGNING_PRIVATE_KEY={raw.hex()}\n")
+          PY
+
+      - name: Wait for PostgreSQL and Redis
+        run: |
+          set -euo pipefail
+          postgres_ready=0
+          for _ in $(seq 1 30); do
+            if pg_isready -h localhost -p 5432 -U test_user -d test_db; then
+              postgres_ready=1
+              break
+            fi
+            sleep 2
+          done
+          test "$postgres_ready" -eq 1 || { echo "::error::PostgreSQL did not become ready"; exit 1; }
+          python - <<'PY'
+          import socket
+          with socket.create_connection(("127.0.0.1", 6379), timeout=5) as connection:
+              connection.sendall(b"PING\r\n")
+              response = connection.recv(64)
+          if response.strip() != b"+PONG":
+              raise SystemExit(f"Redis readiness check failed: {response!r}")
+          print("Redis is ready")
+          PY
+
+      - name: Bootstrap application database
+        run: python scripts/bootstrap_db.py
+
+      - name: Create and bootstrap isolated pytest database
+        env:
+          PGPASSWORD: test_pass
+        run: |
+          if ! psql -h localhost -U test_user -d test_db -Atqc \
+            "SELECT 1 FROM pg_database WHERE datname = 'meika_secure_id_test'" | grep -qx 1; then
+            createdb -h localhost -U test_user meika_secure_id_test
+          fi
+          DB_NAME=meika_secure_id_test python scripts/bootstrap_db.py
+
+      - name: Run API regression suite
+        run: |
+          pytest app/api/test_auth.py \
+            -ra --strict-markers -W error \
+            --junitxml=api-regression-results.xml \
+            --cov=app/api --cov-report=xml:api-coverage.xml \
+            --cov-report=term-missing
+
+      - name: Upload API quality reports
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: meika-api-quality-${{ github.run_id }}
+          path: |
+            api-regression-results.xml
+            api-coverage.xml
+          if-no-files-found: warn
+          retention-days: 14

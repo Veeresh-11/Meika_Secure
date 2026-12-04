@@ -1,0 +1,107 @@
+name: Meika Playwright API Quality
+
+permissions: {}
+
+on:
+  workflow_dispatch:
+    inputs:
+      target_url:
+        description: HTTPS base URL of the authorized non-production Meika API
+        required: true
+        type: string
+      confirm_authorization:
+        description: I own or am explicitly authorized to test this target
+        required: true
+        type: boolean
+
+concurrency:
+  group: meika-playwright-api-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  playwright-api:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+
+      - name: Set up Node.js
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: "22"
+
+      - name: Install locked test dependencies
+        run: |
+          npm install --package-lock-only --ignore-scripts
+          npm ci --ignore-scripts
+
+      - name: Validate target authorization and allowlist
+        id: target
+        env:
+          TARGET_URL: ${{ inputs.target_url }}
+          AUTHORIZED: ${{ inputs.confirm_authorization }}
+          ALLOWED_HOST: ${{ vars.MEIKA_PERF_ALLOWED_HOST }}
+        run: |
+          python - <<'PY'
+          import os
+          from urllib.parse import urlsplit
+
+          if os.environ["AUTHORIZED"].lower() != "true":
+              raise SystemExit("Explicit authorization confirmation is required.")
+          allowed = os.environ.get("ALLOWED_HOST", "").strip().lower()
+          if not allowed:
+              raise SystemExit("Repository variable MEIKA_PERF_ALLOWED_HOST is not configured.")
+          raw = os.environ["TARGET_URL"].strip()
+          parsed = urlsplit(raw)
+          if parsed.scheme != "https" or not parsed.hostname:
+              raise SystemExit("Target must be a valid HTTPS URL.")
+          if parsed.username or parsed.password or parsed.query or parsed.fragment:
+              raise SystemExit("Credentials, query strings and fragments are not allowed.")
+          if parsed.path not in ("", "/"):
+              raise SystemExit("Supply only the API base origin.")
+          host = parsed.hostname.lower()
+          if host != allowed:
+              raise SystemExit("Target host does not match MEIKA_PERF_ALLOWED_HOST.")
+          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as out:
+              out.write(f"base_url=https://{host}:{parsed.port or 443}\n")
+          PY
+
+      - name: Run Playwright API tests
+        id: tests
+        env:
+          MEIKA_API_BASE_URL: ${{ steps.target.outputs.base_url }}
+          CI: "true"
+        run: npm run test:api
+
+      - name: Publish quality summary
+        if: always()
+        env:
+          TEST_OUTCOME: ${{ steps.tests.outcome }}
+        run: |
+          {
+            echo "## Meika Playwright API Quality"
+            echo
+            echo "- Target: allowlisted non-production HTTPS origin"
+            echo "- Test outcome: **$TEST_OUTCOME**"
+            echo "- Scope: health response, root response, OpenAPI availability and security headers"
+            echo
+            if [ "$TEST_OUTCOME" = "success" ]; then
+              echo "All configured API smoke checks passed."
+            else
+              echo "::warning::Review the Playwright report artifact for failures."
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload unified Playwright reports
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: meika-playwright-quality-${{ github.run_id }}
+          path: playwright-results/
+          if-no-files-found: warn
+          retention-days: 14

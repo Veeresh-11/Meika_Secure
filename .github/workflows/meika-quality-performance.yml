@@ -1,0 +1,83 @@
+name: Meika Performance Smoke
+
+permissions: {}
+
+on:
+  workflow_dispatch:
+    inputs:
+      target_url:
+        description: HTTPS base URL of the authorized non-production Meika environment
+        required: true
+        type: string
+      confirm_authorization:
+        description: I own or am explicitly authorized to test this target
+        required: true
+        type: boolean
+
+jobs:
+  jmeter-smoke:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+
+      - name: Validate authorization and target allowlist
+        id: target
+        env:
+          TARGET_URL: ${{ inputs.target_url }}
+          AUTHORIZED: ${{ inputs.confirm_authorization }}
+          ALLOWED_HOST: ${{ vars.MEIKA_PERF_ALLOWED_HOST }}
+        run: |
+          python - <<'PY'
+          import os
+          from urllib.parse import urlsplit
+
+          if os.environ["AUTHORIZED"].lower() != "true":
+              raise SystemExit("Explicit authorization confirmation is required.")
+          allowed = os.environ.get("ALLOWED_HOST", "").strip().lower()
+          if not allowed:
+              raise SystemExit("Repository variable MEIKA_PERF_ALLOWED_HOST is not configured.")
+          raw = os.environ["TARGET_URL"].strip()
+          parsed = urlsplit(raw)
+          if parsed.scheme != "https" or not parsed.hostname:
+              raise SystemExit("Target must be a valid HTTPS URL.")
+          if parsed.username or parsed.password or parsed.query or parsed.fragment:
+              raise SystemExit("Credentials, query strings and fragments are not allowed.")
+          if parsed.path not in ("", "/"):
+              raise SystemExit("Supply only the base origin; endpoint paths are added by the test plan.")
+          host = parsed.hostname.lower()
+          if host != allowed:
+              raise SystemExit(f"Target host {host!r} does not match the configured allowlist.")
+          port = parsed.port or 443
+          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as out:
+              out.write(f"host={host}\nport={port}\nprotocol=https\n")
+          print(f"Authorized target allowlist match: https://{host}:{port}")
+          PY
+
+      - name: Run bounded JMeter smoke
+        run: |
+          mkdir -p jmeter-results
+          docker run --rm \
+            --volume "$PWD/tests/performance:/tests:ro" \
+            --volume "$PWD/jmeter-results:/results" \
+            justb4/jmeter:5.6.3 \
+            -n -t /tests/meika-smoke.jmx \
+            -Jtarget_host="${{ steps.target.outputs.host }}" \
+            -Jtarget_port="${{ steps.target.outputs.port }}" \
+            -Jtarget_protocol="${{ steps.target.outputs.protocol }}" \
+            -l /results/results.jtl \
+            -e -o /results/html
+
+      - name: Upload performance report
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: meika-jmeter-smoke-${{ github.run_id }}
+          path: jmeter-results/
+          if-no-files-found: warn
+          retention-days: 14
