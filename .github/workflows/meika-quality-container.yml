@@ -62,6 +62,9 @@ jobs:
             -iname '*setuptools*' -o -iname '*pkg_resources*'
           echo "Installed distribution metadata:"
           docker run --rm --entrypoint python meika-secure-id:ci -c "import importlib.metadata as m; [print(d.metadata.get('Name'), d.version, d._path) for d in m.distributions() if (d.metadata.get('Name') or '').lower() in {'setuptools', 'distribute'}]"
+          echo "Searching package metadata and wheel archives for the stale version string:"
+          docker run --rm --entrypoint sh meika-secure-id:ci -c "grep -RIl --binary-files=without-match '70.3.0' /usr/local/lib/python3.11 /usr/lib/python3 2>/dev/null || true"
+          docker run --rm --entrypoint python meika-secure-id:ci -c "import glob, zipfile; files=glob.glob('/usr/local/lib/python3.11/**/*.whl', recursive=True); [(print(f, n)) for f in files for n in zipfile.ZipFile(f).namelist() if n.endswith(('/METADATA','/PKG-INFO')) and b'setuptools' in zipfile.ZipFile(f).read(n).lower() and b'70.3.0' in zipfile.ZipFile(f).read(n)]"
  
       - name: Generate image SBOM
         uses: aquasecurity/trivy-action@57a97c7e7821a5776cebc9bb87c984fa69cba8f1 # 0.35.0
