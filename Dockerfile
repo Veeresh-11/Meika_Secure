@@ -25,10 +25,11 @@ RUN apt-get update \
 COPY requirements.txt ./requirements.txt
 RUN python -m pip install --no-cache-dir --upgrade pip setuptools wheel \
     && python -m pip install --no-cache-dir -r requirements.txt \
-    && find /usr/local/lib/python3.11/site-packages -maxdepth 1 -type d \
-        -name 'setuptools-*.dist-info' ! -name 'setuptools-84.2.1.dist-info' \
-        -prune -exec rm -rf {} + \
-    && python -c "import importlib.metadata as m; v=[d.version for d in m.distributions(name='setuptools')]; print('setuptools distributions:', v); assert v == ['84.2.1']"
+    && find /usr/local/lib/python3.11 /usr/lib/python3.11 /usr/lib/python3/dist-packages \
+        \( -name 'setuptools-*.dist-info' ! -name 'setuptools-84.2.1.dist-info' \
+        -o -name 'setuptools-*.egg-info' ! -name 'setuptools-84.2.1.egg-info' \) \
+        -prune -exec rm -rf {} + 2>/dev/null || true
+RUN python -c "import importlib.metadata as m; v=[d.version for d in m.distributions(name='setuptools')]; print('setuptools distributions:', v); assert v == ['84.2.1']"
 
 COPY --chown=meika:meika app ./app
 COPY --chown=meika:meika scripts ./scripts
