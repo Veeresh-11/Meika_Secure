@@ -73,14 +73,40 @@ jobs:
           image-ref: meika-secure-id:ci
           severity: HIGH,CRITICAL
           ignore-unfixed: true
-          format: table
+          format: json
+          output: trivy-image-report.json
           exit-code: "1"
 
-      - name: Upload image SBOM
+      - name: Summarize Trivy package locations
+        if: always()
+        run: |
+          python - <<'PY'
+          import json
+          from pathlib import Path
+
+          report_path = Path("trivy-image-report.json")
+          if not report_path.is_file():
+              print("Trivy JSON report was not produced.")
+              raise SystemExit(0)
+          report = json.loads(report_path.read_text(encoding="utf-8"))
+          for result in report.get("Results", []):
+              target = result.get("Target", "unknown")
+              for vulnerability in result.get("Vulnerabilities", []) or []:
+                  if vulnerability.get("Severity") in {"HIGH", "CRITICAL"}:
+                      print(
+                          f"{vulnerability.get('Severity')}: "
+                          f"{vulnerability.get('PkgName')}=={vulnerability.get('InstalledVersion')} "
+                          f"{vulnerability.get('VulnerabilityID')} target={target} "
+                          f"pkg_path={vulnerability.get('PkgPath', 'not-reported')} "
+                          f"layer={vulnerability.get('Layer', {}).get('DiffID', 'not-reported')}"
+                      )
+          PY
+
+      - name: Upload image SBOM and vulnerability report
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: meika-container-sbom-${{ github.run_id }}
-          path: meika-image-sbom.cdx.json
+          path: |\n            meika-image-sbom.cdx.json\n            trivy-image-report.json
           if-no-files-found: warn
           retention-days: 14
