@@ -8,8 +8,15 @@ WORKDIR /app
 
 RUN apt-get update \
     && apt-get upgrade -y --no-install-recommends \
-    && if dpkg-query -W -f='${db:Status-Status}' python3-setuptools 2>/dev/null | grep -qx installed; then apt-get purge -y --auto-remove python3-setuptools; fi \
-    && rm -rf /var/lib/apt/lists/* \
+    && for package in python3-setuptools python3-pkg-resources; do \
+        if dpkg-query -W -f='${Status}' "$package" 2>/dev/null | grep -qx 'install ok installed'; then \
+            apt-get purge -y --auto-remove "$package"; \
+        fi; \
+    done \
+    && find /usr/lib/python3/dist-packages /usr/lib/python3.11/site-packages -maxdepth 1 \
+        \( -name setuptools -o -name 'setuptools-*.dist-info' -o -name pkg_resources \) \
+        -prune -exec rm -rf {} + 2>/dev/null || true
+RUN rm -rf /var/lib/apt/lists/* \
     && groupadd --system --gid 10001 meika \
     && useradd --system --uid 10001 --gid meika --home-dir /app meika
 
