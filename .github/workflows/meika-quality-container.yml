@@ -55,6 +55,23 @@ jobs:
           test "$ready" -eq 1 || { echo "::error::Container did not become healthy"; exit 1; }
           echo "Container startup and /health smoke test passed."
 
+      - name: Diagnose setuptools files in image
+        run: |
+          docker run --rm --entrypoint sh meika-secure-id:ci -c '
+            echo "Python executable and sys.path:"
+            python -c "import sys; print(sys.executable); print(chr(10).join(sys.path))"
+            echo "Setuptools-related filesystem entries:"
+            find /usr/local /usr/lib /opt -iname "*setuptools*" -o -iname "*pkg_resources*" 2>/dev/null | sort
+            echo "Installed distribution metadata:"
+            python - <<'PY'
+          import importlib.metadata as metadata
+          for distribution in metadata.distributions():
+              name = (distribution.metadata.get("Name") or "").lower()
+              if name in {"setuptools", "distribute"}:
+                  print(name, distribution.version, distribution._path)
+          PY
+          '
+
       - name: Generate image SBOM
         uses: aquasecurity/trivy-action@57a97c7e7821a5776cebc9bb87c984fa69cba8f1 # 0.35.0
         with:
