@@ -91,6 +91,15 @@ jobs:
           report = json.loads(report_path.read_text(encoding="utf-8"))
           for result in report.get("Results", []):
               target = result.get("Target", "unknown")
+              for package in result.get("Packages", []) or []:
+                  if package.get("Name", "").lower() == "setuptools":
+                      print(
+                          "PACKAGE: "
+                          f"{package.get('Name')}=={package.get('Version')} "
+                          f"target={target} "
+                          f"path={package.get('FilePath', package.get('Path', 'not-reported'))} "
+                          f"layer={package.get('Layer', {}).get('DiffID', 'not-reported')}"
+                      )
               for vulnerability in result.get("Vulnerabilities", []) or []:
                   if vulnerability.get("Severity") in {"HIGH", "CRITICAL"}:
                       print(
